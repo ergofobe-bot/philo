@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { EVENT_ID_INTAKE_KEY } from '../conversions/website.ts'
 
 /**
  * Hidden field the form renders and a human never sees. A bot that fills every
@@ -162,6 +163,8 @@ export function isContactable(submission: Submission): boolean {
  * Key for the dedupe window. Built from the mapped submission rather than the
  * raw body so the same answers submitted twice collide even if the second POST
  * ordered its keys differently or arrived form-encoded instead of as JSON.
+ * The browser tag's event id is left out: it is new on every submit by design,
+ * so it would make a double-submitted form two leads — ADR-0026.
  */
 export function submissionHash(formKey: string, submission: Submission): string {
   return createHash('sha256')
@@ -172,7 +175,7 @@ export function submissionHash(formKey: string, submission: Submission): string 
         submission.email,
         submission.phone,
         submission.isSpam,
-        submission.fields,
+        Object.fromEntries(Object.entries(submission.fields).filter(([key]) => key !== EVENT_ID_INTAKE_KEY)),
       ]),
     )
     .digest('hex')
