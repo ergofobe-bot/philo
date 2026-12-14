@@ -359,7 +359,8 @@ export function createIntakeRoutes(deps: IntakeDeps, tuning: IntakeTuning = {}):
 
     const created = createLead(deps.db, form, submission, () =>
       captureWebsiteContext({
-        fields: submission.fields,
+        eventId: submission.tracking.eventId,
+        pageUrl: submission.tracking.pageUrl,
         userAgent: c.req.header('user-agent'),
         referer: c.req.header('referer'),
         origin: c.req.header('origin'),

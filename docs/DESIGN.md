@@ -335,8 +335,9 @@ DEPLOYMENT.md (Backup).
   real secret is a documented upgrade, not a requirement.
 - **Field mapping: convention over configuration.** Reserved names — `name`
   (or `first_name` + `last_name`), `email`, `phone` — map to columns;
-  everything else lands untouched in `fields` JSON. A renamed or added form
-  field can never drop a submission. Only validation: at least one of email
+  everything else lands untouched in `fields` JSON, except the honeypot and
+  the tracking keys `event_id` and `page_url` (below), which are never
+  stored there. A renamed or added form field can never drop a submission. Only validation: at least one of email
   or phone, else 422.
 - **Attribution** ([ADR-0018](adr/0018-lead-attribution.md)): the fixed keys
   `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`,
@@ -353,7 +354,9 @@ DEPLOYMENT.md (Backup).
   address (by the rate limit's proxy rule), are kept in
   `conversion_website_contexts` only when the funnel has an enabled
   connection reporting its first stage as `Lead`, and only until that event is
-  worked out. `event_id` is not part of the dedupe key. The lead list filters by
+  worked out. Both keys are taken out of the submission like the honeypot,
+  whether or not the context is kept, so neither is ever in `fields` nor the
+  dedupe key. The lead list filters by
   `utmSource`, `utmMedium` and `utmCampaign`, exact and ignoring case.
   The PWA offers these and every other lead-list filter as operators in one
   search box, parsed into the same query parameters

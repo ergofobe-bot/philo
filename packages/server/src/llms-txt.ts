@@ -61,6 +61,7 @@ act on the default one, so read the funnel list first.
   for Meta's website \`Lead\`: \`event_id\` (the pixel's \`eventID\` for the
   submit; at most 100 characters, no control characters, else ignored) and
   \`page_url\` (the page's full URL; only scheme, host and path are used).
+  Neither is stored in the lead's fields.
 - ${base}/version — {"name":"philo","version":"..."}. No credential.
 - ${base}/llms.txt — this file.
 

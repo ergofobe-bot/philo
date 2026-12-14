@@ -7,7 +7,9 @@
  *
  * So intake keeps four values for a lead whose funnel reports its first stage
  * as that event: the event id the form sent, the page (scheme, host and path
- * only), the user agent and the caller's public address. Dispatch takes them
+ * only), the user agent and the caller's public address. The two keys the form
+ * sends are taken out of the lead's `fields` whether or not any of this is kept
+ * (intake/payload.ts, mapSubmission). Dispatch takes them
  * when the lead's first event is worked out, and they are deleted then. They
  * go with the lead on erasure, never reach the API, webhooks or the timeline,
  * and are never logged.
@@ -77,8 +79,10 @@ export function parseUserAgent(raw: string | undefined): string | undefined {
 
 /** What a submission's request says, as intake read it. */
 export interface WebsiteRequest {
-  /** The submission's non-reserved keys. */
-  fields: Record<string, unknown>
+  /** The submission's `event_id`, as sent. */
+  eventId: unknown
+  /** The submission's `page_url`, as sent. */
+  pageUrl: unknown
   userAgent?: string | undefined
   referer?: string | undefined
   origin?: string | undefined
@@ -95,13 +99,13 @@ export interface WebsiteRequest {
  */
 export function captureWebsiteContext(request: WebsiteRequest): WebsiteContext {
   const page =
-    sourceUrl(request.fields[PAGE_URL_INTAKE_KEY]) ??
+    sourceUrl(request.pageUrl) ??
     sourceUrl(request.referer) ??
     sourceUrl(request.origin) ??
     request.allowedOrigins.map(sourceUrl).find((url) => url !== undefined)
   const address = request.clientAddress
   return {
-    eventId: parseEventId(request.fields[EVENT_ID_INTAKE_KEY]) ?? null,
+    eventId: parseEventId(request.eventId) ?? null,
     eventSourceUrl: page ?? null,
     clientUserAgent: parseUserAgent(request.userAgent) ?? null,
     clientIpAddress: address !== undefined && isIP(address) !== 0 ? address : null,

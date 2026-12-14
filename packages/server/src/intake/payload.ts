@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { EVENT_ID_INTAKE_KEY } from '../conversions/website.ts'
+import { EVENT_ID_INTAKE_KEY, PAGE_URL_INTAKE_KEY } from '../conversions/website.ts'
 
 /**
  * Hidden field the form renders and a human never sees. A bot that fills every
@@ -18,6 +18,17 @@ export const HONEYPOT_FIELD = '_hp'
 const RESERVED_FIELDS: ReadonlySet<string> = new Set(['name', 'first_name', 'last_name', 'email', 'phone'])
 
 /**
+ * What the browser tag says about the submit, not what the visitor answered —
+ * ADR-0026. Taken out like the honeypot, so it never reaches `fields` (and so
+ * never typed values, search, webhooks, exports or the API), and handed to the
+ * website conversion context as sent, unvalidated.
+ */
+export interface SubmissionTracking {
+  eventId: unknown
+  pageUrl: unknown
+}
+
+/**
  * Levels of value nesting a payload may reach, counting the payload object
  * itself — so seven levels of containers below the top. The FTS trigger walks
  * `fields` with `json_tree`, and SQLite's parser has its own depth limit; a
@@ -30,8 +41,9 @@ export interface Submission {
   name: string | null
   email: string | null
   phone: string | null
-  /** The non-reserved keys, untouched. */
+  /** The non-reserved keys, untouched, less the honeypot and the tracking keys. */
   fields: Record<string, unknown>
+  tracking: SubmissionTracking
   isSpam: boolean
 }
 
@@ -123,6 +135,8 @@ export function mapSubmission(payload: Record<string, unknown>): Submission {
     // The honeypot is machinery, not an answer: it is never persisted, and
     // keeping it out of `fields` keeps it out of the search index too.
     if (key === HONEYPOT_FIELD) continue
+    // Tracking keys likewise, whatever their value: an invalid one is still not an answer.
+    if (key === EVENT_ID_INTAKE_KEY || key === PAGE_URL_INTAKE_KEY) continue
     if (!RESERVED_FIELDS.has(key)) {
       fields[key] = value
       continue
@@ -150,6 +164,7 @@ export function mapSubmission(payload: Record<string, unknown>): Submission {
     email: trimmedOrNull(reserved['email'])?.toLowerCase() ?? null,
     phone: trimmedOrNull(reserved['phone']),
     fields,
+    tracking: { eventId: payload[EVENT_ID_INTAKE_KEY], pageUrl: payload[PAGE_URL_INTAKE_KEY] },
     isSpam: isFilled(payload[HONEYPOT_FIELD]),
   }
 }
@@ -163,8 +178,8 @@ export function isContactable(submission: Submission): boolean {
  * Key for the dedupe window. Built from the mapped submission rather than the
  * raw body so the same answers submitted twice collide even if the second POST
  * ordered its keys differently or arrived form-encoded instead of as JSON.
- * The browser tag's event id is left out: it is new on every submit by design,
- * so it would make a double-submitted form two leads — ADR-0026.
+ * The tracking keys are not in it: the browser tag's event id is new on every
+ * submit by design, so it would make a double-submitted form two leads — ADR-0026.
  */
 export function submissionHash(formKey: string, submission: Submission): string {
   return createHash('sha256')
@@ -175,7 +190,7 @@ export function submissionHash(formKey: string, submission: Submission): string 
         submission.email,
         submission.phone,
         submission.isSpam,
-        Object.fromEntries(Object.entries(submission.fields).filter(([key]) => key !== EVENT_ID_INTAKE_KEY)),
+        submission.fields,
       ]),
     )
     .digest('hex')

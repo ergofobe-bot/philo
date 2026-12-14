@@ -11,7 +11,7 @@ import {
   sourceUrl,
   type WebsiteContext,
 } from '../src/conversions/website.ts'
-import { conversionWebsiteContexts, intakeForms } from '../src/db/schema.ts'
+import { conversionWebsiteContexts, intakeForms, leads as leadRows } from '../src/db/schema.ts'
 import { ChangeFeed } from '../src/events/feed.ts'
 import type { LeadRecord } from '../src/leads/service.ts'
 import {
@@ -400,6 +400,66 @@ describe('what intake keeps', () => {
     expect(contexts(h)).toEqual([])
   })
 
+  /** The lead as stored and as the API answers it, with neither tracking key nor its value anywhere. */
+  async function expectNoTrackingKeys(h: Harness, leadId: number, fields: Record<string, unknown>) {
+    const [row] = h.testApp.db.select().from(leadRows).where(eq(leadRows.id, leadId)).all()
+    expect(JSON.parse(row!.fields)).toEqual(fields)
+    const stored = JSON.stringify([row!.fields, row!.fieldValues, row!.fieldIssues, row!.attribution])
+    const answer = JSON.stringify(await (await h.api(`/leads/${leadId}`)).json())
+    for (const text of [stored, answer]) {
+      for (const value of ['event_id', 'page_url', PIXEL_EVENT_ID, 'www.example.com/drive']) expect(text).not.toContain(value)
+    }
+    const found = (await (await h.api(`/leads?search=${encodeURIComponent(PIXEL_EVENT_ID)}`)).json()) as { leads: unknown[] }
+    expect(found.leads).toEqual([])
+  }
+
+  const TRACKED = { ...WEBSITE_LEAD, event_id: PIXEL_EVENT_ID, page_url: 'https://www.example.com/drive/apply?x=1' }
+
+  it('never stores event_id or page_url in the lead, though the Lead event carries them', async () => {
+    const h = await harness()
+    await connected(h)
+    const leadId = await submit(h, TRACKED)
+    await settle(() => events(h).length > 0)
+    expect(events(h)[0]).toMatchObject({ event_id: PIXEL_EVENT_ID, event_source_url: 'https://www.example.com/drive/apply' })
+    await expectNoTrackingKeys(h, leadId, { web_lead: 'true' })
+  })
+
+  it('never stores them when the context is not kept, spam included', async () => {
+    const h = await harness(false)
+    // No connection at all.
+    const plain = await submit(h, { ...TRACKED, email: 'a@example.com' })
+    await expectNoTrackingKeys(h, plain, { web_lead: 'true' })
+    // A connection that does not report the first stage as Lead.
+    await connected(h, { stageEvents: [{ stageId: h.stages[1]!.id, eventName: 'Offer' }] })
+    const offerOnly = await submit(h, { ...TRACKED, email: 'b@example.com' })
+    await expectNoTrackingKeys(h, offerOnly, { web_lead: 'true' })
+    // An invalid event id is still not an answer.
+    const invalid = await submit(h, { ...TRACKED, email: 'c@example.com', event_id: 'evt\nforged' })
+    const [row] = h.testApp.db.select().from(leadRows).where(eq(leadRows.id, invalid)).all()
+    expect(JSON.parse(row!.fields)).toEqual({ web_lead: 'true' })
+    // Spam.
+    const spam = await h.testApp.app.request(
+      `/api/intake/${defaultFormKey(h.testApp)}`,
+      jsonPost({ ...TRACKED, email: 'bot@example.com', _hp: 'filled' }, BROWSER),
+    )
+    expect(spam.status).toBe(201)
+    const [spamRow] = h.testApp.db.select().from(leadRows).where(eq(leadRows.email, 'bot@example.com')).all()
+    expect(JSON.parse(spamRow!.fields)).toEqual({ web_lead: 'true' })
+    expect(contexts(h)).toEqual([])
+  })
+
+  it('never stores them from a form-encoded submit either', async () => {
+    const h = await harness(false)
+    const res = await h.testApp.app.request(`/api/intake/${defaultFormKey(h.testApp)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', ...BROWSER },
+      body: new URLSearchParams({ email: 'form@example.com', web_lead: 'true', event_id: PIXEL_EVENT_ID, page_url: TRACKED.page_url }).toString(),
+    })
+    expect(res.status).toBe(201)
+    const [row] = h.testApp.db.select().from(leadRows).where(eq(leadRows.email, 'form@example.com')).all()
+    await expectNoTrackingKeys(h, row!.id, { web_lead: 'true' })
+  })
+
   it('files a double submit once, though the pixel gave each its own event id', async () => {
     const h = await harness(false)
     await submit(h, { ...WEBSITE_LEAD, event_id: 'evt-1' })
@@ -429,26 +489,26 @@ describe('website context, unit', () => {
   })
 
   it('falls back page_url, Referer, Origin, then the first usable allowed origin', () => {
-    const base = { allowedOrigins: ['*', 'https://site.example.com', 'https://other.example.com'] }
-    expect(page({ ...base, fields: { page_url: 'https://a.example.com/p?x' }, referer: 'https://b.example.com/r', origin: 'https://c.example.com' })).toBe(
+    const base = { allowedOrigins: ['*', 'https://site.example.com', 'https://other.example.com'], eventId: undefined }
+    expect(page({ ...base, pageUrl: 'https://a.example.com/p?x', referer: 'https://b.example.com/r', origin: 'https://c.example.com' })).toBe(
       'https://a.example.com/p',
     )
-    expect(page({ ...base, fields: { page_url: 'not a url' }, referer: 'https://b.example.com/r', origin: 'https://c.example.com' })).toBe(
+    expect(page({ ...base, pageUrl: 'not a url', referer: 'https://b.example.com/r', origin: 'https://c.example.com' })).toBe(
       'https://b.example.com/r',
     )
-    expect(page({ ...base, fields: {}, origin: 'https://c.example.com' })).toBe('https://c.example.com/')
-    expect(page({ ...base, fields: {}, origin: 'null' })).toBe('https://site.example.com/')
-    expect(page({ allowedOrigins: ['*'], fields: {} })).toBeNull()
+    expect(page({ ...base, pageUrl: undefined, origin: 'https://c.example.com' })).toBe('https://c.example.com/')
+    expect(page({ ...base, pageUrl: undefined, origin: 'null' })).toBe('https://site.example.com/')
+    expect(page({ allowedOrigins: ['*'], eventId: undefined, pageUrl: undefined })).toBeNull()
   })
 
   it('keeps the user agent and a real address, and nothing that is not one', () => {
-    const context = captureWebsiteContext({ fields: { event_id: 'e1' }, userAgent: ` ${UA} `, allowedOrigins: [], clientAddress: '203.0.113.7' })
+    const context = captureWebsiteContext({ eventId: 'e1', pageUrl: undefined, userAgent: ` ${UA} `, allowedOrigins: [], clientAddress: '203.0.113.7' })
     expect(context).toEqual({ eventId: 'e1', eventSourceUrl: null, clientUserAgent: UA, clientIpAddress: '203.0.113.7' })
-    expect(captureWebsiteContext({ fields: {}, userAgent: 'a\nb', allowedOrigins: [], clientAddress: '2001:db8::1' })).toMatchObject({
+    expect(captureWebsiteContext({ eventId: undefined, pageUrl: undefined, userAgent: 'a\nb', allowedOrigins: [], clientAddress: '2001:db8::1' })).toMatchObject({
       clientUserAgent: null,
       clientIpAddress: '2001:db8::1',
     })
-    expect(captureWebsiteContext({ fields: {}, allowedOrigins: [], clientAddress: 'unknown' }).clientIpAddress).toBeNull()
+    expect(captureWebsiteContext({ eventId: undefined, pageUrl: undefined, allowedOrigins: [], clientAddress: 'unknown' }).clientIpAddress).toBeNull()
   })
 })
 

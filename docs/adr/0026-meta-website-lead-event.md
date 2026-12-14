@@ -102,10 +102,15 @@ lead's first event is worked out.
   first event, whether or not anything is sent. It is not in the lead's API
   answer, the change feed, webhooks, search or the timeline, and is never
   logged. Deleting the lead deletes it.
-- `event_id` and `page_url` also stay in `fields` as the form sent them, like
-  every other submitted key. `event_id` is left out of the intake dedupe key,
-  since a fresh one per submit would otherwise turn a double submit into two
-  leads.
+- `event_id` and `page_url` are tracking keys, not answers. Like the
+  honeypot, intake takes them out of the submission before anything is
+  stored, whatever their value and whether or not the context is kept (no
+  connection, a first stage not reported as `Lead`, spam). So they never
+  reach `fields`, typed field values or issues, search, webhooks, exports or
+  the API. For the same reason they are not part of the intake dedupe key: a
+  fresh event id per submit would otherwise turn a double submit into two
+  leads. A funnel field keyed `event_id` or `page_url` is never filled from
+  intake.
 
 ### No phone hash to Meta
 
